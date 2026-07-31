@@ -27,6 +27,7 @@ import shutil
 from pathlib import Path
 
 import yt_dlp
+import imageio_ffmpeg
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import (
@@ -47,6 +48,10 @@ MAX_TELEGRAM_FILE_MB = 50  # Bots can only send files up to 50MB via normal API
 PROGRESS_EDIT_INTERVAL = 3  # seconds between message edits (avoid rate limits)
 
 DOWNLOAD_DIR.mkdir(exist_ok=True)
+
+# imageio-ffmpeg ships a portable ffmpeg binary — no system install needed.
+# This gives us a guaranteed working path to it on any host (Render, Fly.io, etc.)
+FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -150,18 +155,22 @@ async def compress_video(filepath: Path, target_mb: int) -> Path:
     out_path = filepath.with_name(filepath.stem + "_compressed.mp4")
 
     def probe_duration() -> float:
+        """
+        imageio-ffmpeg only bundles ffmpeg, not ffprobe, so we get duration
+        by parsing ffmpeg's own stderr output instead.
+        """
         import subprocess
         result = subprocess.run(
-            [
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", str(filepath),
-            ],
+            [FFMPEG_PATH, "-i", str(filepath)],
             capture_output=True, text=True,
         )
-        try:
-            return float(result.stdout.strip())
-        except ValueError:
+        match = re.search(
+            r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr
+        )
+        if not match:
             return 0.0
+        h, m, s = match.groups()
+        return int(h) * 3600 + int(m) * 60 + float(s)
 
     def run_compress():
         import subprocess
@@ -176,7 +185,7 @@ async def compress_video(filepath: Path, target_mb: int) -> Path:
 
         subprocess.run(
             [
-                "ffmpeg", "-y", "-i", str(filepath),
+                FFMPEG_PATH, "-y", "-i", str(filepath),
                 "-c:v", "libx264", "-b:v", f"{video_kbps}k",
                 "-preset", "fast",
                 "-c:a", "aac", "-b:a", f"{audio_kbps}k",
@@ -233,6 +242,7 @@ async def download_video(url: str, chat_id: int, context: ContextTypes.DEFAULT_T
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "ffmpeg_location": FFMPEG_PATH,
         "max_filesize": MAX_TELEGRAM_FILE_MB * 1024 * 1024 * 4,  # soft cap; hard check after
     }
 
