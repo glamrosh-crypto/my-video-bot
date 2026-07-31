@@ -1,0 +1,12 @@
+app = "video-bot-kavyansh"
+primary_region = "bom"
+
+[build]
+
+[processes]
+  app = "python bot.py"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 512
